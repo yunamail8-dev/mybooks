@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { X, List, Bookmark as BookmarkIcon, Search, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { X, List, Bookmark as BookmarkIcon, Search, Trash2, LocateFixed } from 'lucide-react';
 import { Bookmark, Chapter, ConvertMode, ReaderTheme } from '../types/reader';
 import { convertText } from '../utils/textProcessor';
 
@@ -34,10 +34,58 @@ export const TocDrawer: React.FC<TocDrawerProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'toc' | 'bookmarks' | 'search'>(initialTab);
   const [query, setQuery] = useState('');
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeChapterRef = useRef<HTMLButtonElement | null>(null);
+  const activeBookmarkRef = useRef<HTMLDivElement | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (open) setActiveTab(initialTab);
   }, [open, initialTab]);
+
+  // 找出屬於目前章節或最接近目前閱讀位置的書籤
+  const currentChapter = chapters[currentChapterIndex];
+  const activeBookmarkId = useMemo(() => {
+    if (!currentChapter || bookmarks.length === 0) return null;
+    const inChapter = bookmarks.find(
+      (bm) =>
+        bm.paragraphIndex >= currentChapter.startParagraphIndex &&
+        bm.paragraphIndex < currentChapter.endParagraphIndex
+    );
+    if (inChapter) return inChapter.id;
+    // 若當前章節沒有剛好對應的書籤，找出段落距離最接近的一筆
+    let closest = bookmarks[0];
+    let minDist = Math.abs(closest.paragraphIndex - currentChapter.startParagraphIndex);
+    for (const bm of bookmarks) {
+      const dist = Math.abs(bm.paragraphIndex - currentChapter.startParagraphIndex);
+      if (dist < minDist) {
+        minDist = dist;
+        closest = bm;
+      }
+    }
+    return closest.id;
+  }, [bookmarks, currentChapter]);
+
+  // 打開抽屜或切換分頁時，自動定位捲動至目前閱讀中的章節／書籤
+  useEffect(() => {
+    if (!open) return;
+    const scrollToCurrent = () => {
+      if (activeTab === 'toc' && activeChapterRef.current) {
+        activeChapterRef.current.scrollIntoView({ behavior: 'auto', block: 'center' });
+      } else if (activeTab === 'bookmarks' && activeBookmarkRef.current) {
+        activeBookmarkRef.current.scrollIntoView({ behavior: 'auto', block: 'center' });
+      }
+    };
+    const raf = requestAnimationFrame(scrollToCurrent);
+    return () => cancelAnimationFrame(raf);
+  }, [open, activeTab, currentChapterIndex, activeBookmarkId]);
+
+  const handleLocateCurrent = () => {
+    if (activeTab === 'toc' && activeChapterRef.current) {
+      activeChapterRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (activeTab === 'bookmarks' && activeBookmarkRef.current) {
+      activeBookmarkRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
 
   // 全文搜尋（最多顯示 80 筆以確保流暢）
   const searchResults = useMemo(() => {
@@ -110,17 +158,32 @@ export const TocDrawer: React.FC<TocDrawerProps> = ({
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg opacity-70 hover:opacity-100 hover:bg-white/10"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            {(activeTab === 'toc' || (activeTab === 'bookmarks' && bookmarks.length > 0)) && (
+              <button
+                type="button"
+                onClick={handleLocateCurrent}
+                title="定位到目前閱讀位置"
+                className="p-1.5 rounded-lg opacity-70 hover:opacity-100 hover:bg-white/10"
+              >
+                <LocateFixed className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg opacity-70 hover:opacity-100 hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* 分頁內容 */}
-        <div className="flex-1 overflow-y-auto thin-scrollbar p-3">
+        <div
+          ref={listContainerRef}
+          className="flex-1 overflow-y-auto thin-scrollbar p-3"
+        >
           {activeTab === 'toc' && (
             <div className="space-y-1">
               {chapters.map((ch, idx) => {
@@ -128,6 +191,7 @@ export const TocDrawer: React.FC<TocDrawerProps> = ({
                 return (
                   <button
                     key={ch.id}
+                    ref={isCurrent ? activeChapterRef : null}
                     type="button"
                     onClick={() => {
                       onJumpToChapter(idx);
@@ -160,41 +224,54 @@ export const TocDrawer: React.FC<TocDrawerProps> = ({
                   尚未加入書籤，閱讀時可點擊上方書籤圖示收藏目前位置
                 </p>
               ) : (
-                bookmarks.map((bm) => (
-                  <div
-                    key={bm.id}
-                    onClick={() => {
-                      onJumpToParagraph(bm.paragraphIndex);
-                      onClose();
-                    }}
-                    className="p-3 rounded-xl border cursor-pointer group transition-all hover:border-amber-500/40"
-                    style={{
-                      borderColor: theme.borderColor,
-                      backgroundColor: theme.isDark
-                        ? 'rgba(255,255,255,0.03)'
-                        : 'rgba(0,0,0,0.03)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-medium" style={{ color: theme.accent }}>
-                        {convertText(bm.chapterTitle, convertMode)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteBookmark(bm.id);
-                        }}
-                        className="opacity-0 group-hover:opacity-80 hover:!opacity-100 hover:text-red-400 p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                bookmarks.map((bm) => {
+                  const isCurrentBm = bm.id === activeBookmarkId;
+                  return (
+                    <div
+                      key={bm.id}
+                      ref={isCurrentBm ? activeBookmarkRef : null}
+                      onClick={() => {
+                        onJumpToParagraph(bm.paragraphIndex);
+                        onClose();
+                      }}
+                      className="p-3 rounded-xl border cursor-pointer group transition-all hover:border-amber-500/40"
+                      style={{
+                        borderColor: isCurrentBm ? theme.accent : theme.borderColor,
+                        backgroundColor: isCurrentBm
+                          ? `${theme.accent}18`
+                          : theme.isDark
+                          ? 'rgba(255,255,255,0.03)'
+                          : 'rgba(0,0,0,0.03)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-medium truncate" style={{ color: theme.accent }}>
+                            {convertText(bm.chapterTitle, convertMode)}
+                          </span>
+                          {isCurrentBm && (
+                            <span className="text-[10px] shrink-0 px-1.5 py-0.5 rounded bg-amber-500/20" style={{ color: theme.accent }}>
+                              目前位置
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteBookmark(bm.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-80 hover:!opacity-100 hover:text-red-400 p-1 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-xs opacity-80 line-clamp-2 leading-relaxed font-serif">
+                        {convertText(bm.excerpt, convertMode)}
+                      </p>
                     </div>
-                    <p className="text-xs opacity-80 line-clamp-2 leading-relaxed font-serif">
-                      {convertText(bm.excerpt, convertMode)}
-                    </p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
