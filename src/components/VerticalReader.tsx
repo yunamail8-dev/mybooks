@@ -47,6 +47,14 @@ function renderParagraphContent(
   );
 }
 
+/** 判斷觸控滑動與邊界狀態的記錄結構 */
+interface TouchStartState {
+  x: number;
+  y: number;
+  startedAtStart: boolean;
+  startedAtEnd: boolean;
+}
+
 export const VerticalReader: React.FC<VerticalReaderProps> = ({
   rawParagraphs,
   chapters,
@@ -63,7 +71,13 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const wheelLockRef = useRef<number>(0);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const chapterSwitchLockRef = useRef<number>(0);
+  const touchStartRef = useRef<TouchStartState | null>(null);
+  const edgeWheelAccumRef = useRef<{ dir: 'prev' | 'next' | null; amount: number; lastTime: number }>({
+    dir: null,
+    amount: 0,
+    lastTime: 0,
+  });
 
   const isVertical = settings.writingDirection !== 'horizontal';
   const chapter = chapters[currentChapterIndex] || chapters[0];
@@ -94,6 +108,45 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
     chapters.length,
   ]);
 
+  // 跨瀏覽器精準取得捲動邊界狀態（容錯 24px 避免高解析度螢幕與 subpixel 誤差卡住）
+  const getScrollMetrics = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      return { maxScroll: 0, offset: 0, atStart: true, atEnd: true };
+    }
+    if (isVertical) {
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      const offset = Math.min(maxScroll, Math.abs(el.scrollLeft));
+      return {
+        maxScroll,
+        offset,
+        atStart: maxScroll <= 2 || offset <= 24,
+        atEnd: maxScroll <= 2 || offset >= maxScroll - 24,
+      };
+    }
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const offset = Math.min(maxScroll, Math.max(0, el.scrollTop));
+    return {
+      maxScroll,
+      offset,
+      atStart: maxScroll <= 2 || offset <= 24,
+      atEnd: maxScroll <= 2 || offset >= maxScroll - 24,
+    };
+  }, [isVertical]);
+
+  // 帶冷卻保護的安全章節切換，避免連續滑動時一次連跳兩章
+  const safeChapterChange = useCallback(
+    (nextIndex: number, toEnd = false) => {
+      const now = Date.now();
+      if (now - chapterSwitchLockRef.current < 320) return;
+      if (nextIndex < 0 || nextIndex >= chapters.length) return;
+      chapterSwitchLockRef.current = now;
+      edgeWheelAccumRef.current = { dir: null, amount: 0, lastTime: 0 };
+      onChapterChange(nextIndex, toEnd);
+    },
+    [chapters.length, onChapterChange]
+  );
+
   // 計算翻頁步長（直式對齊直行寬度、橫式對齊橫行高度，避免切字）
   const getPageStep = useCallback(() => {
     const el = scrollRef.current;
@@ -103,11 +156,10 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
       const usable = Math.max(lineSpan, el.clientWidth - settings.paddingX * 2);
       const colsPerPage = Math.max(1, Math.floor(usable / lineSpan));
       return colsPerPage * lineSpan;
-    } else {
-      const usable = Math.max(lineSpan, el.clientHeight - settings.paddingY * 2);
-      const rowsPerPage = Math.max(1, Math.floor(usable / lineSpan));
-      return rowsPerPage * lineSpan;
     }
+    const usable = Math.max(lineSpan, el.clientHeight - settings.paddingY * 2);
+    const rowsPerPage = Math.max(1, Math.floor(usable / lineSpan));
+    return rowsPerPage * lineSpan;
   }, [
     isVertical,
     settings.fontSize,
@@ -120,68 +172,50 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
   const goNextPage = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const { maxScroll, offset, atEnd } = getScrollMetrics();
 
-    if (isVertical) {
-      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-      const currentOffset = Math.min(maxScroll, Math.abs(el.scrollLeft));
-      if (maxScroll <= 2 || currentOffset >= maxScroll - 6) {
-        if (currentChapterIndex < chapters.length - 1) {
-          onChapterChange(currentChapterIndex + 1, false);
-        }
-        return;
+    if (atEnd) {
+      if (currentChapterIndex < chapters.length - 1) {
+        safeChapterChange(currentChapterIndex + 1, false);
       }
-      const nextOffset = Math.min(maxScroll, currentOffset + getPageStep());
+      return;
+    }
+
+    const nextOffset = Math.min(maxScroll, offset + getPageStep());
+    if (isVertical) {
       el.scrollTo({ left: -nextOffset, behavior: 'smooth' });
     } else {
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const currentOffset = Math.min(maxScroll, el.scrollTop);
-      if (maxScroll <= 2 || currentOffset >= maxScroll - 6) {
-        if (currentChapterIndex < chapters.length - 1) {
-          onChapterChange(currentChapterIndex + 1, false);
-        }
-        return;
-      }
-      const nextOffset = Math.min(maxScroll, currentOffset + getPageStep());
       el.scrollTo({ top: nextOffset, behavior: 'smooth' });
     }
-  }, [isVertical, currentChapterIndex, chapters.length, getPageStep, onChapterChange]);
+  }, [isVertical, currentChapterIndex, chapters.length, getPageStep, getScrollMetrics, safeChapterChange]);
 
   // 回到上一頁（直式向右、橫式向上）
   const goPrevPage = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const { offset, atStart } = getScrollMetrics();
 
-    if (isVertical) {
-      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-      const currentOffset = Math.min(maxScroll, Math.abs(el.scrollLeft));
-      if (currentOffset <= 6) {
-        if (currentChapterIndex > 0) {
-          onChapterChange(currentChapterIndex - 1, true);
-        }
-        return;
+    if (atStart) {
+      if (currentChapterIndex > 0) {
+        safeChapterChange(currentChapterIndex - 1, true);
       }
-      const prevOffset = Math.max(0, currentOffset - getPageStep());
+      return;
+    }
+
+    const prevOffset = Math.max(0, offset - getPageStep());
+    if (isVertical) {
       el.scrollTo({ left: -prevOffset, behavior: 'smooth' });
     } else {
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const currentOffset = Math.min(maxScroll, el.scrollTop);
-      if (currentOffset <= 6) {
-        if (currentChapterIndex > 0) {
-          onChapterChange(currentChapterIndex - 1, true);
-        }
-        return;
-      }
-      const prevOffset = Math.max(0, currentOffset - getPageStep());
       el.scrollTo({ top: prevOffset, behavior: 'smooth' });
     }
-  }, [isVertical, currentChapterIndex, getPageStep, onChapterChange]);
+  }, [isVertical, currentChapterIndex, getPageStep, getScrollMetrics, safeChapterChange]);
 
   // 處理章節切換、指定段落跳轉或直／橫式切換後的定位
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
 
-    const raf = requestAnimationFrame(() => {
+    const applyPosition = () => {
       if (jumpTarget?.paragraphIndex !== undefined) {
         const targetEl = el.querySelector(
           `[data-pidx="${jumpTarget.paragraphIndex}"]`
@@ -223,9 +257,18 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
           el.scrollTo({ left: 0, top: 0, behavior: 'auto' });
         }
       }
-    });
+    };
 
-    return () => cancelAnimationFrame(raf);
+    const raf1 = requestAnimationFrame(() => {
+      applyPosition();
+    });
+    // 部分手機瀏覽器在首幀尚未完成版面寬高計算，再補一次微延遲定位確保不偏位
+    const raf2 = jumpTarget?.toEnd ? requestAnimationFrame(() => setTimeout(applyPosition, 40)) : null;
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+    };
   }, [currentChapterIndex, jumpTarget, isVertical]);
 
   // TTS 朗讀段落跟隨自動捲動
@@ -250,12 +293,7 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
     const el = scrollRef.current;
     if (!el || !chapter || rawParagraphs.length === 0) return;
 
-    const maxScroll = isVertical
-      ? Math.max(0, el.scrollWidth - el.clientWidth)
-      : Math.max(0, el.scrollHeight - el.clientHeight);
-    const offset = isVertical
-      ? Math.min(maxScroll, Math.abs(el.scrollLeft))
-      : Math.min(maxScroll, el.scrollTop);
+    const { maxScroll, offset } = getScrollMetrics();
     const ratio = maxScroll > 0 ? offset / maxScroll : 0;
 
     const chapterLen = Math.max(
@@ -272,7 +310,7 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
         : (estimatedPIdx / Math.max(1, rawParagraphs.length - 1)) * 100;
 
     onProgressUpdate(overall, estimatedPIdx, ratio);
-  }, [isVertical, chapter, rawParagraphs.length, onProgressUpdate]);
+  }, [chapter, rawParagraphs.length, getScrollMetrics, onProgressUpdate]);
 
   // 監聽鍵盤翻頁（自動適配直式與橫式方向感）
   useEffect(() => {
@@ -318,7 +356,27 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isVertical, goNextPage, goPrevPage]);
 
-  // 監聽滑鼠滾輪
+  // 輔助函式：連續捲動模式下偵測邊界滾輪推力，達到門檻即切換章節
+  const tryEdgeWheelSwitch = (direction: 'prev' | 'next', deltaMagnitude: number) => {
+    const now = Date.now();
+    const acc = edgeWheelAccumRef.current;
+    if (acc.dir !== direction || now - acc.lastTime > 650) {
+      acc.dir = direction;
+      acc.amount = 0;
+    }
+    acc.lastTime = now;
+    acc.amount += Math.abs(deltaMagnitude);
+
+    if (acc.amount >= 90) {
+      if (direction === 'next' && currentChapterIndex < chapters.length - 1) {
+        safeChapterChange(currentChapterIndex + 1, false);
+      } else if (direction === 'prev' && currentChapterIndex > 0) {
+        safeChapterChange(currentChapterIndex - 1, true);
+      }
+    }
+  };
+
+  // 監聽滑鼠滾輪（分頁與連續捲動模式皆支援跨章節切換）
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     const el = scrollRef.current;
     if (!el) return;
@@ -336,17 +394,31 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
         else goPrevPage();
       } else {
         e.preventDefault();
-        el.scrollLeft -= delta * 1.15;
+        const { atStart, atEnd } = getScrollMetrics();
+        if (delta > 0 && atEnd) {
+          tryEdgeWheelSwitch('next', delta);
+        } else if (delta < 0 && atStart) {
+          tryEdgeWheelSwitch('prev', delta);
+        } else {
+          el.scrollLeft -= delta * 1.15;
+        }
       }
     } else {
-      // 橫式模式：分頁模式下以滾輪翻整頁，連續捲動模式下使用原生流暢上下捲動
-      if (settings.readingMode === 'paginated' && e.deltaY !== 0) {
+      if (e.deltaY === 0) return;
+      if (settings.readingMode === 'paginated') {
         e.preventDefault();
         const now = Date.now();
         if (now - wheelLockRef.current < 210) return;
         wheelLockRef.current = now;
         if (e.deltaY > 0) goNextPage();
         else goPrevPage();
+      } else {
+        const { atStart, atEnd } = getScrollMetrics();
+        if (e.deltaY > 0 && atEnd) {
+          tryEdgeWheelSwitch('next', e.deltaY);
+        } else if (e.deltaY < 0 && atStart) {
+          tryEdgeWheelSwitch('prev', e.deltaY);
+        }
       }
     }
   };
@@ -370,39 +442,85 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
     }
   };
 
-  // 手機觸控滑動翻頁
+  // 手機觸控滑動翻頁（分頁與連續捲動模式皆支援跨章節切換）
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (settings.readingMode !== 'paginated' || e.touches.length !== 1) return;
+    if (e.touches.length !== 1) return;
+    const { atStart, atEnd } = getScrollMetrics();
     touchStartRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
+      startedAtStart: atStart,
+      startedAtEnd: atEnd,
     };
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (
-      settings.readingMode !== 'paginated' ||
-      !touchStartRef.current ||
-      e.changedTouches.length !== 1
-    ) {
-      return;
-    }
-    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
-    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    const start = touchStartRef.current;
+    if (!start || e.changedTouches.length !== 1) return;
     touchStartRef.current = null;
 
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    const isPaginated = settings.readingMode === 'paginated';
+    const edgeThreshold = 38;
+    const pageThreshold = 40;
+
     if (isVertical) {
-      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-        if (dx > 0) goNextPage();
-        else goPrevPage();
+      // 忽略純垂直誤觸
+      if (absX < edgeThreshold || absX < absY * 1.1) return;
+
+      // 直式由右至左：手指往右滑 (dx > 0) = 往左前進下一頁／下一章
+      if (dx > 0) {
+        if (start.startedAtEnd) {
+          if (currentChapterIndex < chapters.length - 1) {
+            safeChapterChange(currentChapterIndex + 1, false);
+          }
+        } else if (isPaginated && absX >= pageThreshold) {
+          goNextPage();
+        }
+      } else {
+        // 手指往左滑 (dx < 0) = 往右退回上一頁／上一章
+        if (start.startedAtStart) {
+          if (currentChapterIndex > 0) {
+            safeChapterChange(currentChapterIndex - 1, true);
+          }
+        } else if (isPaginated && absX >= pageThreshold) {
+          goPrevPage();
+        }
       }
     } else {
-      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-        if (dx < 0) goNextPage();
-        else goPrevPage();
+      // 橫式閱讀：同時支援手機上下滑動與左右滑動
+      const horizontalSwipe = absX >= edgeThreshold && absX >= absY * 1.1;
+      const verticalSwipe = absY >= edgeThreshold && absY >= absX * 1.1;
+
+      const isForwardSwipe = (verticalSwipe && dy < 0) || (horizontalSwipe && dx < 0);
+      const isBackwardSwipe = (verticalSwipe && dy > 0) || (horizontalSwipe && dx > 0);
+
+      if (isForwardSwipe) {
+        if (start.startedAtEnd) {
+          if (currentChapterIndex < chapters.length - 1) {
+            safeChapterChange(currentChapterIndex + 1, false);
+          }
+        } else if (isPaginated && (absY >= pageThreshold || absX >= pageThreshold)) {
+          goNextPage();
+        }
+      } else if (isBackwardSwipe) {
+        if (start.startedAtStart) {
+          if (currentChapterIndex > 0) {
+            safeChapterChange(currentChapterIndex - 1, true);
+          }
+        } else if (isPaginated && (absY >= pageThreshold || absX >= pageThreshold)) {
+          goPrevPage();
+        }
       }
     }
   };
+
+  const hasPrevChapter = currentChapterIndex > 0;
+  const hasNextChapter = currentChapterIndex < chapters.length - 1;
 
   return (
     <div
@@ -444,6 +562,7 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
           paddingBottom: `${settings.paddingY}px`,
           paddingLeft: `min(${settings.paddingX}px, 7vw)`,
           paddingRight: `min(${settings.paddingX}px, 7vw)`,
+          overscrollBehavior: 'contain',
         }}
       >
         <div className={isVertical ? 'contents' : 'max-w-4xl mx-auto'}>
@@ -480,18 +599,57 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
             );
           })}
 
-          {/* 章節結尾優雅留白與下一章提示 */}
+          {/* 章節結尾互動導覽（支援直接點擊跳轉，也支援繼續滑動自動換章） */}
           <div
             className={`${
-              isVertical ? 'h-full px-10' : 'w-full py-14'
-            } flex items-center justify-center opacity-40 select-none text-sm tracking-[0.3em]`}
-            style={{ color: theme.mutedText }}
+              isVertical ? 'h-full px-8' : 'w-full py-14'
+            } flex items-center justify-center gap-4 select-none`}
           >
-            {currentChapterIndex < chapters.length - 1
-              ? isVertical
-                ? '— 往左續讀下一章 —'
-                : '— 往下續讀下一章 —'
-              : '— 全書完 —'}
+            {hasNextChapter ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  safeChapterChange(currentChapterIndex + 1, false);
+                }}
+                className={`${
+                  isVertical ? 'py-6 px-3.5' : 'px-6 py-3'
+                } rounded-full text-sm tracking-[0.25em] border transition-all duration-200 hover:opacity-100 active:scale-95 opacity-75`}
+                style={{
+                  borderColor: theme.accent,
+                  color: theme.accent,
+                  backgroundColor: `${theme.accent}14`,
+                }}
+              >
+                {isVertical ? '下一章（繼續往右滑）' : '下一章（繼續滑動）'}
+              </button>
+            ) : (
+              <div
+                className="text-sm tracking-[0.3em] opacity-40"
+                style={{ color: theme.mutedText }}
+              >
+                — 全書完 —
+              </div>
+            )}
+
+            {hasPrevChapter && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  safeChapterChange(currentChapterIndex - 1, true);
+                }}
+                className={`${
+                  isVertical ? 'py-4 px-3' : 'px-4 py-2'
+                } rounded-full text-xs tracking-[0.2em] border transition-all duration-200 hover:opacity-90 active:scale-95 opacity-45`}
+                style={{
+                  borderColor: theme.borderColor,
+                  color: theme.mutedText,
+                }}
+              >
+                上一章
+              </button>
+            )}
           </div>
         </div>
       </div>
