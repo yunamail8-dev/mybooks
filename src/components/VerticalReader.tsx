@@ -80,6 +80,7 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
   });
 
   const isVertical = settings.writingDirection !== 'horizontal';
+  const textBrightness = Math.min(1, Math.max(0.3, settings.textBrightness ?? 1));
   const chapter = chapters[currentChapterIndex] || chapters[0];
 
   // 僅取出目前章節的段落進行即時簡繁與標點處理（大檔零卡頓）
@@ -530,10 +531,11 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
       {/* 左上角極簡進度標籤 */}
       {settings.showProgressBadge && (
         <div
-          className="fixed top-2 left-2 z-30 px-2 py-0.5 text-xs font-mono font-medium rounded-sm shadow-sm pointer-events-none select-none transition-colors duration-300"
+          className="fixed top-2 left-2 z-30 px-2 py-0.5 text-xs font-mono font-medium rounded-sm shadow-sm pointer-events-none select-none transition-all duration-300"
           style={{
             backgroundColor: theme.badgeBg,
             color: theme.badgeText,
+            opacity: Math.max(0.45, textBrightness),
           }}
         >
           {Math.round(progress)}%
@@ -592,6 +594,7 @@ export const VerticalReader: React.FC<VerticalReaderProps> = ({
                       : '0.75em'
                     : undefined,
                   color: p.isHeading ? theme.accent : theme.text,
+                  opacity: textBrightness,
                 }}
               >
                 {renderParagraphContent(p.text, settings.tateChuYoko, isVertical)}

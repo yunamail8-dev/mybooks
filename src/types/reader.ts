@@ -79,6 +79,7 @@ export type WritingDirection = 'vertical' | 'horizontal';
 export interface ReaderSettings {
   themeId: string;
   writingDirection: WritingDirection; // 直式（預設）或橫式
+  textBrightness: number; // 文字亮度（0.3 ~ 1.0，預設 1.0）
   fontFamily: string;
   fontSize: number; // px，預設 24
   lineHeight: number; // 倍率，預設 2.1

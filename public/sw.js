@@ -1,5 +1,5 @@
 // 墨韻直讀 PWA 離線快取 Service Worker
-const CACHE_NAME = 'ink-vertical-pwa-v4';
+const CACHE_NAME = 'ink-vertical-pwa-v5';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

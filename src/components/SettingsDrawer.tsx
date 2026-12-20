@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Type, Palette, Volume2, ShieldAlert, Check } from 'lucide-react';
+import { X, Type, Palette, Volume2, ShieldAlert, Check, Sun } from 'lucide-react';
 import { ReaderSettings, ReaderTheme } from '../types/reader';
 import { READER_THEMES, RECOMMENDED_FONTS } from '../utils/themes';
 import { ttsEngine, VoiceOption } from '../utils/ttsEngine';
@@ -118,6 +118,56 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       )}
                     </div>
                     <span className="text-[11px] opacity-80">{t.name.slice(0, 2)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 1.2 文字亮度調整（深淺主題皆可柔和降對比護眼） */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-2 font-medium tracking-wider opacity-75">
+                <Sun className="w-3.5 h-3.5" />
+                文字亮度
+              </span>
+              <span className="font-mono" style={{ color: theme.accent }}>
+                {Math.round((settings.textBrightness ?? 1) * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.3}
+              max={1.0}
+              step={0.05}
+              value={settings.textBrightness ?? 1}
+              onChange={(e) => onUpdateSettings({ textBrightness: Number(e.target.value) })}
+              className="w-full accent-amber-500"
+            />
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { label: '柔和 60%', value: 0.6 },
+                { label: '適中 80%', value: 0.8 },
+                { label: '標準 100%', value: 1.0 },
+              ].map((preset) => {
+                const active = Math.abs((settings.textBrightness ?? 1) - preset.value) < 0.01;
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => onUpdateSettings({ textBrightness: preset.value })}
+                    className="py-1.5 px-2 rounded-lg text-[11px] transition-all border"
+                    style={{
+                      backgroundColor: active
+                        ? `${theme.accent}24`
+                        : theme.isDark
+                        ? 'rgba(255,255,255,0.04)'
+                        : 'rgba(0,0,0,0.04)',
+                      borderColor: active ? theme.accent : theme.borderColor,
+                      color: active ? theme.accent : theme.text,
+                    }}
+                  >
+                    {preset.label}
                   </button>
                 );
               })}

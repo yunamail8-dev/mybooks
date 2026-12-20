@@ -83,6 +83,7 @@ export const RECOMMENDED_FONTS: { label: string; value: string }[] = [
 export const DEFAULT_SETTINGS: ReaderSettings = {
   themeId: 'charcoal',
   writingDirection: 'vertical',
+  textBrightness: 1.0,
   fontFamily: RECOMMENDED_FONTS[0].value,
   fontSize: 24,
   lineHeight: 2.15,
