@@ -37,6 +37,8 @@ export interface BookRecord {
   addedAt: number;
   lastReadAt: number;
   bookmarks: Bookmark[];
+  /** 自訂封面圖片（本機壓縮後的 DataURL，離線儲存） */
+  coverImage?: string;
   /** 是否為內建示範書 */
   isSample?: boolean;
 }

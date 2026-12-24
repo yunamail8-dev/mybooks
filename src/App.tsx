@@ -318,6 +318,17 @@ export default function App() {
     }
   }, []);
 
+  // 更新或移除書櫃書籍封面圖片
+  const handleUpdateBookCover = useCallback(
+    (id: string, coverImage: string | undefined) => {
+      setBooks((prev) =>
+        prev.map((b) => (b.id === id ? { ...b, coverImage } : b))
+      );
+      showToast(coverImage ? '已更新書籍封面' : '已移除自訂封面');
+    },
+    [showToast]
+  );
+
   // 支援全視窗拖曳檔案開啟（電腦與網頁皆適用）
   useEffect(() => {
     const onDragOver = (e: DragEvent) => {
@@ -600,6 +611,7 @@ export default function App() {
           onImportFile={handleImportFile}
           onOpenBook={handleOpenBookFromShelf}
           onDeleteBook={handleDeleteBook}
+          onUpdateBookCover={handleUpdateBookCover}
           onOpenSample={handleOpenSample}
         />
       ) : (
